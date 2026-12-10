@@ -1,119 +1,68 @@
-# ESP32 Wi-Fi NAT Router
+# Mask Link
 
-Projeto PlatformIO para ESP32-WROOM-32D usando ESP-IDF. O firmware cria um SoftAP de configuração, conecta a interface STA a uma rede Wi-Fi externa e habilita NAPT para os clientes conectados ao AP do ESP32.
+An ESP32-WROOM-32D can join one Wi-Fi network and host another at the same time. Mask Link uses those two interfaces to share an IPv4 connection with nearby devices. A web panel on the ESP32 handles setup, shows connected clients and runs connectivity checks.
 
-Quando a STA recebe IP, ela se torna a interface padrão, e o NAT é habilitado na interface AP com `esp_netif_napt_enable`.
+The firmware is written in C with ESP-IDF and built with PlatformIO.
 
-## Padrões
-
-* AP SSID: `ESP32-Config`
-* Senha do AP: `12345678` fixa
-* IP do AP: `192.168.4.1`
-* DHCP do AP: `192.168.4.2` até `192.168.4.50`
-* Máximo de clientes no AP: `4`
-* DNS entregue aos clientes do AP: `8.8.8.8`
-* LED de estado: GPIO 2, ativo em nível alto
-
-As configurações ficam na NVS e não são apagadas ao reiniciar. Alterações no SSID do AP, no número máximo de clientes, no IP do AP e na faixa DHCP são salvas e aplicadas após o reboot.
-
-## Build
-
-```sh
-/Users/matheus/.platformio/penv/bin/pio run
+```text
+Phone or laptop       ESP32                           Upstream network
+DHCP client   <-->    SoftAP    <-->    Station   <--> Wi-Fi router
+                      DHCP and NAPT     Default route
 ```
 
-Caso `pio` esteja no `PATH`:
+The [Wi-Fi manager](src/wifi_manager.c) keeps the access point available during setup. Once the station receives an IP address, the firmware makes it the default route and enables network address and port translation (NAPT) on the access point. The [ESP-IDF defaults](sdkconfig.defaults) enable IPv4 forwarding and NAPT.
+
+**Use a trusted test network.** The access point has a fixed password in the firmware. The HTTP configuration page displays the saved upstream Wi-Fi password in plain text. Anyone who can access that page may see it. Use dedicated test credentials and keep the panel off untrusted networks.
+
+## First connection
+
+Install PlatformIO and connect the board over USB. The [esp32dev environment](platformio.ini) targets ESP-IDF with a 115200 baud serial monitor.
 
 ```sh
 pio run
+pio run --target upload
+pio device monitor --baud 115200
 ```
 
-## Upload
+1. Join `ESP32-Config` using the factory password `12345678`.
+2. Open `http://192.168.4.1` if the captive portal does not appear automatically. The panel is in Portuguese.
+3. Under **Rede externa**, scan for a network or enter its SSID manually. Enter the password and save.
+4. Check that the station has an IP address and that NAT is active. The panel shows signal strength, gateway, DNS, uptime, free heap and the IP and MAC addresses of connected clients. It can also display a locally generated Wi-Fi QR code.
 
-```sh
-/Users/matheus/.platformio/penv/bin/pio run --target upload
-```
+## Reading the connection status
 
-Monitor serial:
+A background task pings `8.8.8.8` every ten seconds. A network that blocks ping can therefore appear offline. The [manual test](src/connectivity.c) checks the station, ping, DNS resolution for `example.com` and an HTTP request in sequence. The event log retains the latest 30 entries in RAM until reboot.
 
-```sh
-/Users/matheus/.platformio/penv/bin/pio device monitor --baud 115200
-```
+The active-high [status LED](src/status_led.c) uses GPIO 2.
 
-## Como usar
+| Pattern | Meaning |
+| --- | --- |
+| On for 2 seconds, off for 0.3 seconds | Ready for setup |
+| Half a second on, half a second off | Joining the upstream network |
+| Steady light | Normal operation |
+| Two short flashes and a pause | Connectivity check failed |
+| One second on, then five short flashes | A client joined the access point |
+| Continuous rapid flashes | Saving settings or restarting |
+| Rapid flashes for 3 seconds, then two long flashes | Restoring factory settings |
+| Three short flashes and a long pause | Error requiring attention |
 
-1. Grave o firmware no ESP32.
-2. Conecte o celular ou computador ao Wi-Fi `ESP32-Config` com a senha `12345678`.
-3. Abra `http://192.168.4.1`.
-4. Em `Rede externa`, busque redes ou digite o SSID e a senha manualmente.
-5. Salve. O ESP32 mantém o AP ativo enquanto conecta como STA.
-6. Quando a STA recebe IP, o NAT fica ativo, e os clientes do AP navegam pela internet passando pelo ESP32.
+## Network settings and HTTP interface
 
-O firmware anuncia a URL de configuração via captive portal DHCP e redireciona requisições HTTP desconhecidas para a tela. A abertura automática da tela depende do sistema operacional. Caso ela não abra automaticamente, acesse `http://192.168.4.1` manualmente.
+Settings persist in [nonvolatile storage](src/storage.c). The default access point serves four clients, advertises DNS `8.8.8.8` and leases addresses from `192.168.4.2` through `192.168.4.50`.
 
-## Painel web
+Changing the access point configuration restarts the board. Reconnect using the new SSID or address. The [configuration checks](src/app_config.c) require a nonempty SSID, 1 to 10 clients and an ordered DHCP range in the same `/24` as the access point. The access point address must lie outside that range.
 
-A tela principal inclui:
+The [web handlers](src/web_config.c) expose the same controls used by the panel.
 
-* status completo: uptime, heap livre, estado da STA, SSID externo, IP/gateway/DNS da STA, RSSI com referência de qualidade do sinal, NAT, internet e quantidade de clientes;
-* formulário da rede externa com senha salva visível;
-* scanner Wi-Fi sob demanda; tocar ou clicar em um SSID preenche o campo da rede externa;
-* configuração do AP: SSID, número máximo de clientes, IP do AP e faixa DHCP;
-* QR Code offline para conectar ao AP do ESP32 com a senha fixa `12345678`;
-* configuração do DNS entregue aos clientes do AP;
-* lista atualizada automaticamente de clientes conectados com MAC e IP;
-* teste manual de internet com etapas STA, ping `8.8.8.8`, DNS `example.com` e HTTP `http://example.com`;
-* logs em RAM com os últimos 30 eventos do uptime atual;
-* botões para esquecer o Wi-Fi externo, reiniciar e resetar tudo para o padrão.
-
-## Endpoints
-
-* `GET /`: painel web.
-* `GET /status`: JSON com status, clientes e eventos.
-* `GET /scan`: scan Wi-Fi sob demanda.
-* `POST /save`: salva o SSID e a senha da rede externa e conecta a STA.
-* `POST /forget`: apaga as credenciais da rede externa.
-* `POST /dns`: salva o DNS customizado dos clientes do AP.
-* `POST /dns/reset`: volta o DNS para `8.8.8.8`.
-* `POST /ap-config`: salva a configuração do AP e reinicia.
-* `POST /connectivity/test`: executa teste manual de internet.
-* `POST /reboot`: reinicia o ESP32.
-* `POST /factory-reset`: apaga credenciais, DNS e configurações do AP, voltando aos padrões.
-
-## LED de estado
-
-| Estado                               | Funcionamento                                                   |
-| ------------------------------------ | --------------------------------------------------------------- |
-| Pronto para configurar               | 2 s ligado, 0,3 s desligado                                     |
-| Conectando ao Wi-Fi                  | 0,5 s ligado, 0,5 s desligado                                   |
-| Funcionando normalmente              | Ligado fixo                                                     |
-| Sem internet                         | 2 piscadas rápidas, pausa de 2 s                                |
-| Cliente conectado ao AP              | Liga por 1 s, faz 5 piscadas rápidas e volta ao estado anterior |
-| Salvando configuração ou reiniciando | Piscadas rápidas contínuas                                      |
-| Resetando para o padrão de fábrica   | Piscadas rápidas por 3 s, depois 2 piscadas longas              |
-| Erro que precisa de atenção          | 3 piscadas rápidas, pausa longa                                 |
-
-## Checagem automática
-
-Uma tarefa roda a cada 10 segundos e faz ping para `8.8.8.8`. Quando o estado da internet muda, um evento é adicionado ao log em memória, e o LED alterna entre funcionamento normal e sem internet.
-
-## Configuração do AP
-
-Validações aplicadas antes de salvar:
-
-* SSID do AP obrigatório;
-* máximo de clientes entre `1` e `10`;
-* IP do AP, DHCP inicial e DHCP final precisam estar no mesmo `/24`;
-* IP do AP não pode estar dentro da faixa DHCP;
-* DHCP inicial precisa ser menor ou igual ao DHCP final.
-
-Máscara do AP fixa: `255.255.255.0`.
-
-## sdkconfig.defaults
-
-O projeto ativa NAT e roteamento IPv4:
-
-```ini
-CONFIG_LWIP_IP_FORWARD=y
-CONFIG_LWIP_IPV4_NAPT=y
-```
+| Request | Effect |
+| --- | --- |
+| `GET /` | Open the configuration panel |
+| `GET /status` | Read status, clients and events as JSON |
+| `GET /scan` | Scan for Wi-Fi networks |
+| `POST /save` | Store upstream credentials and connect |
+| `POST /forget` | Remove upstream credentials |
+| `POST /dns`, `POST /dns/reset` | Set the advertised DNS server or restore its default |
+| `POST /ap-config` | Save access point settings and restart |
+| `POST /connectivity/test` | Run the manual network checks |
+| `POST /reboot` | Restart while retaining settings |
+| `POST /factory-reset` | Erase saved credentials and restore access point and DNS defaults |
