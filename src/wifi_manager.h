@@ -8,6 +8,7 @@
 #include "esp_err.h"
 #include "storage.h"
 
+#define WIFI_MANAGER_STA_HOSTNAME "dispositivo-wifi"
 #define WIFI_MANAGER_AP_CHANNEL 1
 #define WIFI_MANAGER_SCAN_MAX_RESULTS 20
 #define WIFI_MANAGER_AP_CLIENT_LIMIT APP_CONFIG_MAX_MAX_CLIENTS
@@ -23,6 +24,8 @@ typedef struct {
     wifi_manager_sta_state_t sta_state;
     bool napt_enabled;
     bool sta_configured;
+    char sta_mac[18];
+    char ap_mac[18];
     char ssid[STORAGE_WIFI_SSID_MAX_LEN];
     char ip[16];
     char gateway[16];

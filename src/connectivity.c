@@ -92,7 +92,8 @@ static bool resolve_example(void)
 static bool http_example(void)
 {
     esp_http_client_config_t config = {
-        .url = "http://example.com",
+        .url = "http://connectivitycheck.gstatic.com/generate_204",
+        .disable_auto_redirect = true,
         .timeout_ms = 3000,
         .method = HTTP_METHOD_GET,
     };
@@ -104,7 +105,7 @@ static bool http_example(void)
     esp_err_t err = esp_http_client_perform(client);
     int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
-    return err == ESP_OK && status > 0 && status < 500;
+    return err == ESP_OK && status == 204;
 }
 
 bool connectivity_is_internet_ok(void)
@@ -133,25 +134,10 @@ esp_err_t connectivity_run_manual_test(connectivity_test_result_t *result)
     }
 
     result->ping_ok = ping_8_8_8_8();
-    if (!result->ping_ok) {
-        strlcpy(result->message, "Falhou no ping para 8.8.8.8", sizeof(result->message));
-        return ESP_OK;
-    }
-
     result->dns_ok = resolve_example();
-    if (!result->dns_ok) {
-        strlcpy(result->message, "Falhou na resolucao DNS de example.com", sizeof(result->message));
-        return ESP_OK;
-    }
-
     result->http_ok = http_example();
-    if (!result->http_ok) {
-        strlcpy(result->message, "Falhou no HTTP GET para example.com", sizeof(result->message));
-        return ESP_OK;
-    }
-
-    result->internet_ok = true;
-    strlcpy(result->message, "Internet OK", sizeof(result->message));
+    result->internet_ok = result->dns_ok && result->http_ok;
+    strlcpy(result->message, result->internet_ok ? "DNS e HTTP responderam" : "Verifique os resultados de DNS e HTTP", sizeof(result->message));
     return ESP_OK;
 }
 
@@ -164,7 +150,7 @@ static void connectivity_task(void *arg)
         bool ok = false;
 
         if (status.sta_state == WIFI_MANAGER_STA_CONNECTED) {
-            ok = ping_8_8_8_8();
+            ok = resolve_example() && http_example();
         }
 
         if (!s_has_last_state || ok != s_internet_ok) {

@@ -8,6 +8,17 @@ idf_component_register(
         "event_log.c"
         "status_led.c"
         "connectivity.c"
-    INCLUDE_DIRS
-        "."
+    INCLUDE_DIRS "."
+    PRIV_REQUIRES
+        esp_app_format
+        esp_driver_gpio
+        esp_event
+        esp_http_client
+        esp_http_server
+        esp_netif
+        esp_timer
+        esp_wifi
+        lwip
+        nvs_flash
+        spi_flash
 )

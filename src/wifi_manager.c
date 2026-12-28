@@ -429,6 +429,14 @@ void wifi_manager_get_status(wifi_manager_status_t *status)
     strlcpy(status->dns_server, s_dns_server, sizeof(status->dns_server));
     status->ap_config = s_app_config;
 
+    uint8_t mac[STORAGE_WIFI_MAC_LEN];
+    if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK) {
+        snprintf(status->sta_mac, sizeof(status->sta_mac), MACSTR, MAC2STR(mac));
+    }
+    if (esp_wifi_get_mac(WIFI_IF_AP, mac) == ESP_OK) {
+        snprintf(status->ap_mac, sizeof(status->ap_mac), MACSTR, MAC2STR(mac));
+    }
+
     if (s_sta_netif != NULL && s_sta_state == WIFI_MANAGER_STA_CONNECTED) {
         esp_netif_dns_info_t dns_info = { 0 };
         if (esp_netif_get_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &dns_info) == ESP_OK &&
@@ -572,6 +580,7 @@ esp_err_t wifi_manager_start(void)
         return ESP_FAIL;
     }
 
+    ESP_RETURN_ON_ERROR(esp_netif_set_hostname(s_sta_netif, WIFI_MANAGER_STA_HOSTNAME), TAG, "Falha ao configurar nome STA");
     ESP_RETURN_ON_ERROR(configure_ap_ip(), TAG, "Falha ao configurar IP/DHCP do AP");
 
     wifi_init_config_t init_config = WIFI_INIT_CONFIG_DEFAULT();
@@ -584,6 +593,11 @@ esp_err_t wifi_manager_start(void)
                         "Falha ao registrar handler IP");
     ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "Falha ao configurar storage Wi-Fi");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_APSTA), TAG, "Falha ao configurar modo APSTA");
+
+    uint8_t sta_mac[STORAGE_WIFI_MAC_LEN];
+    ESP_RETURN_ON_ERROR(storage_load_active_mac(sta_mac), TAG, "Falha ao recuperar MAC privado");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mac(WIFI_IF_STA, sta_mac), TAG, "Falha ao configurar MAC privado");
+    ESP_LOGI(TAG, "Identidade STA: nome=%s, MAC=" MACSTR, WIFI_MANAGER_STA_HOSTNAME, MAC2STR(sta_mac));
 
     ESP_RETURN_ON_ERROR(configure_softap(), TAG, "Falha ao configurar SoftAP");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "Falha ao iniciar Wi-Fi");

@@ -12,7 +12,7 @@ DHCP client   <-->    SoftAP    <-->    Station   <--> Wi-Fi router
 
 The [Wi-Fi manager](src/wifi_manager.c) keeps the access point available during setup. Once the station receives an IP address, the firmware makes it the default route and enables network address and port translation (NAPT) on the access point. The [ESP-IDF defaults](sdkconfig.defaults) enable IPv4 forwarding and NAPT.
 
-**Use a trusted test network.** The access point has a fixed password in the firmware. The HTTP configuration page displays the saved upstream Wi-Fi password in plain text. Anyone who can access that page may see it. Use dedicated test credentials and keep the panel off untrusted networks.
+The configuration page is available to devices connected to the ESP32 access point. Its password is fixed in the firmware. The page displays the access point password, so use a trusted test network and keep the panel off untrusted networks.
 
 ## First connection
 
@@ -24,14 +24,14 @@ pio run --target upload
 pio device monitor --baud 115200
 ```
 
-1. Join `ESP32-Config` using the factory password `12345678`.
+1. Join `Masklink` using the factory password `87654321`.
 2. Open `http://192.168.4.1` if the captive portal does not appear automatically. The panel is in Portuguese.
-3. Under **Rede externa**, scan for a network or enter its SSID manually. Enter the password and save.
-4. Check that the station has an IP address and that NAT is active. The panel shows signal strength, gateway, DNS, uptime, free heap and the IP and MAC addresses of connected clients. It can also display a locally generated Wi-Fi QR code.
+3. Under **Rede externa**, scan for a network or enter its SSID manually. Enter the password and save. For an open network, select the corresponding checkbox. Leaving the password blank reuses the saved password for the same SSID.
+4. Check that the station has an IP address and that NAT is active. The panel shows signal strength, gateway, DNS, uptime, free heap, device identity and connected clients.
 
 ## Reading the connection status
 
-A background task pings `8.8.8.8` every ten seconds. A network that blocks ping can therefore appear offline. The [manual test](src/connectivity.c) checks the station, ping, DNS resolution for `example.com` and an HTTP request in sequence. The event log retains the latest 30 entries in RAM until reboot.
+The background connectivity check uses DNS and HTTP, so a network that blocks the HTTP check can appear offline. The manual test reports ping to `8.8.8.8`, DNS resolution and HTTP independently. HTTP expects a 204 response from `connectivitycheck.gstatic.com`; a captive portal, service block or network policy can make that step fail. The event log retains the latest 30 entries in RAM until reboot.
 
 The active-high [status LED](src/status_led.c) uses GPIO 2.
 
@@ -48,11 +48,13 @@ The active-high [status LED](src/status_led.c) uses GPIO 2.
 
 ## Network settings and HTTP interface
 
-Settings persist in [nonvolatile storage](src/storage.c). The default access point serves four clients, advertises DNS `8.8.8.8` and leases addresses from `192.168.4.2` through `192.168.4.50`.
+Settings persist in [nonvolatile storage](src/storage.c). The default access point serves four clients, advertises DNS `8.8.8.8` and leases addresses from `192.168.4.2` through `192.168.4.50`. The upstream interface uses a locally administered private MAC generated on first startup and retained across reboots.
 
-Changing the access point configuration restarts the board. Reconnect using the new SSID or address. The [configuration checks](src/app_config.c) require a nonempty SSID, 1 to 10 clients and an ordered DHCP range in the same `/24` as the access point. The access point address must lie outside that range.
+Changing the access point configuration or upstream MAC restarts the board. Reconnect using the configured SSID or address. The [configuration checks](src/app_config.c) require a nonempty SSID, 1 to 10 clients and an ordered DHCP range in the same `/24` as the access point. The access point address must lie outside that range.
 
-The [web handlers](src/web_config.c) expose the same controls used by the panel.
+The panel can set an upstream MAC manually, generate a random private MAC, copy the MAC of a connected access point client, or restore the original private MAC. A device's private MAC can vary by network. When reusing a device MAC, disconnect that device from the upstream network to avoid an address conflict.
+
+The [web handlers](src/web_config.c) expose the panel controls.
 
 | Request | Effect |
 | --- | --- |
@@ -62,6 +64,7 @@ The [web handlers](src/web_config.c) expose the same controls used by the panel.
 | `POST /save` | Store upstream credentials and connect |
 | `POST /forget` | Remove upstream credentials |
 | `POST /dns`, `POST /dns/reset` | Set the advertised DNS server or restore its default |
+| `POST /sta-mac` | Set, randomize or restore the upstream MAC |
 | `POST /ap-config` | Save access point settings and restart |
 | `POST /connectivity/test` | Run the manual network checks |
 | `POST /reboot` | Restart while retaining settings |

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -16,18 +17,74 @@ esp_err_t storage_init(void)
 {
     esp_err_t err = nvs_flash_init();
 
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_LOGE(TAG, "NVS precisa ser reinicializada: %s", esp_err_to_name(err));
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
-    }
-
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "NVS inicializada");
     } else {
         ESP_LOGE(TAG, "Falha ao inicializar NVS: %s", esp_err_to_name(err));
     }
 
+    return err;
+}
+
+esp_err_t storage_load_or_create_sta_mac(uint8_t mac[STORAGE_WIFI_MAC_LEN])
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("device", NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    size_t length = STORAGE_WIFI_MAC_LEN;
+    err = nvs_get_blob(handle, "sta_mac", mac, &length);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        esp_fill_random(mac, STORAGE_WIFI_MAC_LEN);
+        mac[0] = (mac[0] & 0xfc) | 0x02; // Unicast, administrado localmente.
+        err = nvs_set_blob(handle, "sta_mac", mac, STORAGE_WIFI_MAC_LEN);
+        if (err == ESP_OK) {
+            err = nvs_commit(handle);
+        }
+    } else if (err == ESP_OK && (length != STORAGE_WIFI_MAC_LEN || (mac[0] & 0x03) != 0x02)) {
+        err = ESP_ERR_INVALID_STATE;
+    }
+
+    nvs_close(handle);
+    return err;
+}
+
+esp_err_t storage_load_active_mac(uint8_t mac[STORAGE_WIFI_MAC_LEN])
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("device", NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        size_t length = STORAGE_WIFI_MAC_LEN;
+        err = nvs_get_blob(handle, "active_mac", mac, &length);
+        nvs_close(handle);
+        if (err == ESP_OK) {
+            return length == STORAGE_WIFI_MAC_LEN && !(mac[0] & 1) ? ESP_OK : ESP_ERR_INVALID_STATE;
+        }
+    }
+    return err == ESP_ERR_NVS_NOT_FOUND ? storage_load_or_create_sta_mac(mac) : err;
+}
+
+esp_err_t storage_set_active_mac(const uint8_t *mac)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("device", NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (mac != NULL) {
+        err = nvs_set_blob(handle, "active_mac", mac, STORAGE_WIFI_MAC_LEN);
+    } else {
+        err = nvs_erase_key(handle, "active_mac");
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
     return err;
 }
 
